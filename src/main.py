@@ -1,4 +1,5 @@
 from process import StaticAnalysisWarningsConfirmation
+import argparse
 import asyncio
 from codequery_tools import build_codequery_db
 from datetime import datetime
@@ -289,3 +290,64 @@ def validate_project(
             max_parallel_warnings=max_parallel_warnings,
         )
     )
+
+
+def main(argv=None):
+    """Command-line entry point; argv accepts an argument list for Python callers."""
+    def positive_int(value):
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError("must be a positive integer")
+        if number <= 0:
+            raise argparse.ArgumentTypeError("must be greater than 0")
+        return number
+
+    parser = argparse.ArgumentParser(
+        description="Validate a single static analysis warning or a batch of warnings in a project",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    for command, description in (
+        ("validate", "Validate a single warning"),
+        ("validate_project", "Validate a batch of warnings in a project"),
+    ):
+        subparser = subparsers.add_parser(
+            command, help=description, description=description,
+            formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        )
+        subparser.add_argument("--project-dir", required=True, help="Root directory of the project to validate")
+        subparser.add_argument("--res-path", required=True, help="Output directory for validation results")
+        subparser.add_argument("--database-path", required=True, help="CodeQuery database directory")
+        subparser.add_argument("--try-times", type=positive_int, default=5, help="Number of validation attempts per warning")
+        subparser.add_argument("--max-parallel", type=positive_int, default=5, help="Maximum concurrent validation attempts per warning")
+        if command == "validate":
+            subparser.add_argument("--static-analysis-result", required=True, help="Static analysis warning text")
+        else:
+            subparser.add_argument("--project-name", required=True, help="Project name")
+            subparser.add_argument("--warning-name-list", nargs="+", required=True, help="Space-separated list of warning names")
+            subparser.add_argument("--static-analysis-result-list", nargs="+", required=True, help="Warning texts in the same order as the warning names; quote texts containing spaces")
+            subparser.add_argument("--max-parallel-warnings", type=positive_int, default=1, help="Maximum number of warnings to validate concurrently")
+
+    args = parser.parse_args(argv)
+    if args.command == "validate_project" and len(args.warning_name_list) != len(args.static_analysis_result_list):
+        parser.error("--warning-name-list and --static-analysis-result-list must have the same length")
+
+    os.makedirs(args.res_path, exist_ok=True)
+    kwargs = vars(args).copy()
+    command = kwargs.pop("command")
+    if command == "validate":
+        final, results, tokens, time = validate(**kwargs)
+        print(json.dumps({
+            "final_result": final,
+            "try_results": results,
+            "tokens": tokens,
+            "time": time,
+        }, ensure_ascii=False, indent=2))
+    else:
+        validate_project(**kwargs)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
